@@ -253,13 +253,15 @@ nav button .ic{font-size:1.2rem}
 .tkres{background:var(--surface);border:2px solid var(--ink);border-radius:18px;padding:16px;text-align:center;margin:6px 0 10px;box-shadow:5px 5px 0 var(--accent)}
 .tkres .score{font-family:var(--disp);font-weight:800;font-size:3.6rem;line-height:1.05}.tkres .score small{font-size:1.4rem;color:var(--muted)}
 .tkper{display:flex;flex-wrap:wrap;gap:6px 14px;justify-content:center;margin-top:8px;font-size:.9rem}
+h1{white-space:nowrap}
+@media (max-width:420px){h1 small{display:none}.known{font-size:.74rem}#vsBtn{margin-right:4px!important}}
 </style>
 </head>
 <body>
 <header>
   <div class="top">
     <h1>Sổ từ vựng<small id="total"></small></h1>
-    <div class="known">Đã thuộc <b id="kc">0</b></div>
+    <div class="known"><button class="chip" id="vsBtn" style="padding:5px 10px;margin-right:8px">🔊 Giọng</button>Đã thuộc <b id="kc">0</b></div>
   </div>
   <div class="seg" role="group" aria-label="Cách sắp xếp">
     <button id="mA" aria-pressed="true">Theo SGK lớp 6–9</button>
@@ -335,11 +337,47 @@ saveKnown();
 function toast(m,ms){const t=$('#toast');t.textContent=m;t.style.display='block';clearTimeout(toast.t);toast.t=setTimeout(()=>t.style.display='none',ms||2200)}
 // ---- speech ----
 let voice=null;
-function pickVoice(){if(!('speechSynthesis'in window))return;const v=speechSynthesis.getVoices();voice=v.find(x=>/en[-_]US/i.test(x.lang)&&/Samantha|Google|Natural|Aria|Jenny/i.test(x.name))||v.find(x=>/en[-_](US|GB)/i.test(x.lang))||v.find(x=>/^en/i.test(x.lang))||null}
+const VS={acc:'uk',rate:.8,human:true};try{Object.assign(VS,JSON.parse(localStorage.getItem('vset')||'{}'))}catch(e){}
+function saveVS(){try{localStorage.setItem('vset',JSON.stringify(VS))}catch(e){}}
+function pickVoice(){if(!('speechSynthesis'in window))return;const v=speechSynthesis.getVoices();const L=VS.acc==='uk'?/en[-_]GB/i:/en[-_]US/i;
+  voice=v.find(x=>L.test(x.lang)&&/Google|Natural|Daniel|Serena|Samantha|Aria|Jenny|Sonia|Libby/i.test(x.name))||v.find(x=>L.test(x.lang))||v.find(x=>/en[-_](US|GB)/i.test(x.lang))||v.find(x=>/^en/i.test(x.lang))||null}
 if('speechSynthesis'in window){pickVoice();speechSynthesis.onvoiceschanged=pickVoice}
-function speak(text,slow){if(!('speechSynthesis'in window)){toast('Trình xem này không có giọng đọc. Hãy mở app bằng Google Chrome để nghe phát âm.',6000);return}
-  const vs=speechSynthesis.getVoices();if(vs.length&&!vs.some(x=>/^en/i.test(x.lang))){toast('Máy chưa có giọng tiếng Anh. Vào Cài đặt > Chuyển văn bản thành giọng nói, chọn Google và tải giọng English (US).',7000)}
-  speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(text);u.lang='en-US';if(voice)u.voice=voice;u.rate=slow?.6:.9;speechSynthesis.speak(u)}
+// ---- human recordings (Wiktionary via dictionaryapi.dev) ----
+const HA={};try{Object.assign(HA,JSON.parse(localStorage.getItem('haud')||'{}'))}catch(e){}
+let haSaveT=0;function haSave(){clearTimeout(haSaveT);haSaveT=setTimeout(()=>{try{localStorage.setItem('haud',JSON.stringify(HA))}catch(e){}},800)}
+const WSET=new Set(W.map(w=>w.en.toLowerCase()));
+function haKey(t){t=String(t).trim().toLowerCase();return /^[a-z][a-z'-]*$/.test(t)&&WSET.has(t)?t:null}
+async function haLookup(k){if(k in HA)return HA[k];
+  try{const ctl=new AbortController();const to=setTimeout(()=>ctl.abort(),3500);const r=await fetch('https://api.dictionaryapi.dev/api/v2/entries/en/'+encodeURIComponent(k),{signal:ctl.signal});clearTimeout(to);
+    if(r.status===404){HA[k]=0;haSave();return 0}if(!r.ok)return null;const j=await r.json();const out={};
+    (Array.isArray(j)?j:[]).forEach(e=>(e.phonetics||[]).forEach(p=>{const a=p.audio||'';if(!a)return;const u=a.startsWith('//')?'https:'+a:a;
+      if(/-uk\.mp3$|-gb\.mp3$/i.test(u)&&!out.uk)out.uk=u;else if(/-us\.mp3$/i.test(u)&&!out.us)out.us=u;else if(!out.x)out.x=u}));
+    HA[k]=(out.uk||out.us||out.x)?out:0;haSave();return HA[k]}catch(e){return null}}
+let curAudio=null,spTok=0;
+function stopAudio(){if(curAudio){try{curAudio.pause()}catch(e){}curAudio=null}}
+function ttsSpeak(text,slow){if(!('speechSynthesis'in window)){toast('Trình xem này không có giọng đọc. Hãy mở app bằng Google Chrome để nghe phát âm.',6000);return}
+  const vs=speechSynthesis.getVoices();if(vs.length&&!vs.some(x=>/^en/i.test(x.lang))){toast('Máy chưa có giọng tiếng Anh. Vào Cài đặt > Chuyển văn bản thành giọng nói, chọn Google và tải giọng tiếng Anh.',7000)}
+  speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(text);u.lang=VS.acc==='uk'?'en-GB':'en-US';if(voice)u.voice=voice;u.rate=slow?Math.max(.45,VS.rate-.25):VS.rate;speechSynthesis.speak(u)}
+function speak(text,slow){const tok=++spTok;stopAudio();try{speechSynthesis.cancel()}catch(e){}
+  const k=VS.human?haKey(text):null;if(!k){ttsSpeak(text,slow);return}
+  const play=a=>{const url=VS.acc==='uk'?(a.uk||a.us||a.x):(a.us||a.uk||a.x);const au=new Audio(url);curAudio=au;au.playbackRate=slow?.7:1;try{au.preservesPitch=true}catch(e){}
+    au.onerror=()=>{if(tok===spTok)ttsSpeak(text,slow)};const p=au.play();if(p&&p.catch)p.catch(()=>{if(tok===spTok)ttsSpeak(text,slow)});document.dispatchEvent(new CustomEvent('humanvoice',{detail:{k,url}}))};
+  const c=HA[k];if(c){play(c);return}if(c===0){ttsSpeak(text,slow);return}
+  haLookup(k).then(a=>{if(tok!==spTok)return;if(a)play(a);else ttsSpeak(text,slow)})}
+function voiceSheet(){const s=$('#sheet');s.style.setProperty('--h',210);
+  const seg=(id,opts,val)=>`<div class="seg" id="${id}">${opts.map(([v,l])=>`<button data-v="${v}" aria-pressed="${String(val)===String(v)}">${l}</button>`).join('')}</div>`;
+  s.innerHTML=`<div class="path">Cài đặt giọng đọc</div><div class="big" style="font-size:1.8rem">🔊 Giọng đọc</div>
+  <div class="field" style="margin-top:12px"><span>Giọng</span>${seg('vsAcc',[['uk','Anh (giống SGK)'],['us','Mỹ']],VS.acc)}</div>
+  <div class="field"><span>Tốc độ đọc câu</span>${seg('vsRate',[[.65,'Chậm'],[.8,'Vừa'],[.95,'Bình thường']],VS.rate)}</div>
+  <div class="field"><span>Phát âm từ đơn</span>${seg('vsHum',[[true,'Ưu tiên người thật'],[false,'Chỉ giọng máy']],VS.human)}
+  <div class="uvi" style="font-size:.82rem;margin-top:6px;line-height:1.45">Từ đơn sẽ phát bản ghi giọng người thật lấy từ Wiktionary (cần mạng). Từ nào không có bản ghi, cụm từ và câu thì dùng giọng máy. Âm thanh Wiktionary theo giấy phép CC BY-SA.</div></div>
+  <div class="row"><button class="btn pri" id="vsTest">▶ Nghe thử</button><button class="btn" id="vsClose">Xong</button></div><div id="vsInfo" class="uvi" style="margin-top:8px;font-size:.85rem"></div>`;
+  $('#veil').classList.add('on');
+  const bind=(id,fn)=>$('#'+id).onclick=e=>{const b=e.target.closest('[data-v]');if(!b)return;$('#'+id).querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',x===b));fn(b.dataset.v);saveVS()};
+  bind('vsAcc',v=>{VS.acc=v;pickVoice()});bind('vsRate',v=>{VS.rate=+v;if(typeof rp!=='undefined')rp.rate=VS.rate});bind('vsHum',v=>{VS.human=v==='true'});
+  $('#vsTest').onclick=()=>{$('#vsInfo').textContent='';speak('family');setTimeout(()=>ttsSpeak('My family has four people.'),1800)};
+  $('#vsClose').onclick=closeSheet}
+document.addEventListener('humanvoice',e=>{const i=$('#vsInfo');if(i)i.textContent='🎙 Từ “'+e.detail.k+'” đang phát bằng giọng người thật.';const b=$('#hvBadge');if(b&&b.dataset.k===e.detail.k)b.hidden=false});
 // ---- IPA CHART ----
 const PH=[
 ['i','iː','v','“i” dài: kéo dài hơi, môi bành sang hai bên như đang cười.',['see','green','tea']],
@@ -458,7 +496,7 @@ function hl(text,sk,only){const {ws,re}=hlRe(sk);if(!re)return esc(text);let out
 function storySentence(w){const st=S[w.sk];if(!st)return null;const re=new RegExp("\\b"+wPat(w)+"\\b","i");for(const s of st.s)if(re.test(s[0]))return s;return null}
 function skOfPath(){let n=ROOTS[mode],sk=null;for(const i of path){n=n.c[i];if(n.sk)sk=n.sk}return sk}
 let readIdx=-1;
-const rp={sk:null,i:0,playing:false,rate:.9,tok:0};
+const rp={sk:null,i:0,playing:false,rate:VS.rate,tok:0};
 let rpPos={};try{rpPos=JSON.parse(localStorage.getItem('rdpos')||'{}')}catch(e){}
 function rpSave(){try{rpPos[rp.sk]=rp.i;localStorage.setItem('rdpos',JSON.stringify(rpPos))}catch(e){}}
 function rpUI(){const bar=$('#rpBar');if(!bar)return;const st=S[rp.sk];if(!st){bar.hidden=true;return}bar.hidden=false;const n=st.s.length;
@@ -469,7 +507,7 @@ function rpUI(){const bar=$('#rpBar');if(!bar)return;const st=S[rp.sk];if(!st){b
 function rpSpeak(){const st=S[rp.sk];if(!st)return;if(!('speechSynthesis'in window)){rp.playing=false;rpUI();toast('Trình xem này không có giọng đọc. Hãy mở app bằng Google Chrome để nghe phát âm.',6000);return}
   const tok=++rp.tok;speechSynthesis.cancel();readIdx=rp.i;rpUI();rpSave();
   const el=document.querySelectorAll('.rtext .sen')[rp.i];if(el)el.scrollIntoView({block:'center',behavior:'smooth'});
-  const u=new SpeechSynthesisUtterance(st.s[rp.i][0]);u.lang='en-US';if(voice)u.voice=voice;u.rate=rp.rate;
+  const u=new SpeechSynthesisUtterance(st.s[rp.i][0]);u.lang=VS.acc==='uk'?'en-GB':'en-US';if(voice)u.voice=voice;u.rate=rp.rate;
   u.onend=()=>{if(tok!==rp.tok||!rp.playing)return;if(rp.i<st.s.length-1){rp.i++;setTimeout(()=>{if(tok===rp.tok&&rp.playing)rpSpeak()},350)}else{rp.playing=false;rp.i=0;rpSave();rpUI();toast('Đã nghe hết bài 🎉')}};
   setTimeout(()=>{if(tok===rp.tok)speechSynthesis.speak(u)},60)}
 function rpPlay(){rp.playing=true;rpSpeak()}
@@ -482,7 +520,7 @@ function rpInit(){const bar=$('#rpBar');
   $('#rpPrev').onclick=()=>rpGo(rp.i-1);$('#rpNext').onclick=()=>rpGo(rp.i+1);
   $('#rpRange').oninput=e=>{rp.i=+e.target.value;rp.tok++;try{speechSynthesis.cancel()}catch(x){}rpUI()};
   $('#rpRange').onchange=e=>{rpGo(+e.target.value)};
-  $('#rpRate').onclick=()=>{const R=[.7,.8,.9,1];rp.rate=R[(R.indexOf(rp.rate)+1)%R.length];rpUI();if(rp.playing)rpSpeak()};
+  $('#rpRate').onclick=()=>{const R=[.65,.8,.95];rp.rate=R[(R.indexOf(rp.rate)+1)%R.length];VS.rate=rp.rate;saveVS();rpUI();if(rp.playing)rpSpeak()};
   $('#rpRestart').onclick=()=>rpGo(0)}
 function rdList(){stopRead();rp.sk=null;rpUI();const b=$('#rdBody');let html=`<div class="iintro"><p><b>📖 Bài đọc theo từng Unit.</b> Mỗi bài là một câu chuyện ngắn về nhóm bạn Minh, Lan, Nam, Mai, dùng chính từ vựng của Unit đó. Từ vựng được tô màu, chạm vào để xem nghĩa, phiên âm và nghe.</p><p>Chạm vào từng câu để xem bản dịch, nghe lại hoặc đọc to cho app chấm.</p></div>`;
   D.A.forEach(g=>{html+=`<h2 class="ih">${g.e||''} ${esc(g.n)}</h2><div class="rlist">`+g.c.map(u=>{const st=S[u.sk];if(!st)return'';return `<button class="ritem" data-sk="${esc(u.sk)}" style="--h:${u.h}"><span class="rn">${esc(u.n)}</span><b>${esc(st.t)}</b><span class="uvi">${esc(st.tv)} · ${st.s.length} câu</span></button>`}).join('')+`</div>`});
@@ -670,7 +708,7 @@ function drawWords(node){const ws=node.w.map(i=>W[i]),n=ws.length;const lab=w=>s
 window.addEventListener('resize',()=>{if($('#v-map').classList.contains('on'))go(path)});
 // ---- WORD SHEET ----
 function openWord(w){const s=$('#sheet');s.style.setProperty('--h',w.h);const p=w.p[mode]||w.p.A||w.p.B||[];
-  s.innerHTML=`<div class="path">${esc(p.join(' › '))}</div><div class="big">${esc(w.en)}</div><div data-tipbox><div class="ipa">/${ipaHTML(w.ipa)}/<span class="tapnote">chạm ký hiệu để xem cách đọc</span></div><div class="phtip" hidden></div></div><div class="mean">${esc(w.vi)}</div>
+  s.innerHTML=`<div class="path">${esc(p.join(' › '))}</div><div class="big">${esc(w.en)}</div><div data-tipbox><div class="ipa">/${ipaHTML(w.ipa)}/<span class="tapnote">chạm ký hiệu để xem cách đọc</span></div><div class="phtip" hidden></div></div><div class="mean">${esc(w.vi)}</div><div class="uvi" id="hvBadge" data-k="${esc(w.en.toLowerCase())}" hidden style="font-size:.8rem;margin:-10px 0 10px">🎙 Đang phát giọng người thật (Wiktionary)</div>
   <div class="exbox"><p>${esc(w.ex)}</p><button id="sEx">🔊 Câu</button></div>${(()=>{const ss=storySentence(w);return ss?`<div class="instory"><div class="lb">📖 TRONG BÀI ĐỌC “${esc(S[w.sk].t)}”</div>${hl(ss[0],w.sk,w)}<div class="vi">${esc(ss[1])}</div><button class="say" id="sSt" style="margin-top:6px">🔊 Nghe câu</button> <button class="lk" id="sRd">Đọc cả bài ›</button></div>`:''})()}
   <div class="row"><button class="btn pri" id="sSay">🔊 Nghe từ</button><button class="btn" id="sSlow">🐢 Nghe chậm</button></div>
   <div style="margin-top:8px">${micBtn('Nói thử để app chấm')}</div><div id="sSr"></div><div class="row" style="margin-top:8px"><button class="btn ${known.has(w.en)?'okb':''}" id="sKnow">${known.has(w.en)?'✓ Đã thuộc':'Đánh dấu đã thuộc'}</button><button class="btn" id="sClose">Đóng</button></div>`;
@@ -817,7 +855,7 @@ function openList(sym){const ws=W.filter(w=>(w.tk||(w.tk=tokenize(w.ipa))).inclu
   s.querySelector('.wlist').onclick=e=>{const c=e.target.closest('[data-i]');if(c)openWord(W[+c.dataset.i])};
   $('#lClose').onclick=closeSheet;
   $('#lSpeak').onclick=()=>{if(!SR){toast(NOSR,6000);return}closeSheet();document.querySelector('nav button[data-v=qz]').click();qz.mode='speak';qz.key='ipa_'+sym;qz.n=10;qzStart(shuffle(ws).slice(0,10))}}
-rpInit();
+rpInit();$('#vsBtn').onclick=voiceSheet;
 go([]);
 </script>
 </body>
